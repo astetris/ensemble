@@ -26,24 +26,28 @@
     <button class="chip-btn diff-btn" data-diff="mumyo">無明 (VeryHard)<small>札2枚・完全暗闇</small></button>
   </div>
 
-  <div class="section-label">参道選択</div>
+  <div class="section-label">参道選択（全6参道＋無限参道）</div>
   <div class="chip-grid">
-    <button class="chip-btn mode-btn active" data-mode="stage0">第一参道：霧の鳥居<small>鈴鳴・這い摺り</small></button>
-    <button class="chip-btn mode-btn" data-mode="stage1">第二参道：裏の回廊<small>息継ぎ・鼓打ち</small></button>
-    <button class="chip-btn mode-btn" data-mode="stage2">第三参道：合奏堂<small>全6種怪異の合奏</small></button>
-    <button class="chip-btn mode-btn" data-mode="endless">無限参道 (自動生成)<small>毎回変わる深層迷路</small></button>
+    <button class="chip-btn mode-btn active" data-mode="stage0">一：霧の鳥居<small>鈴鳴・這い摺り</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage1">二：裏の回廊<small>息継ぎ・鼓打ち・裏抜け道</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage2">三：合奏堂<small>6種怪異の合奏</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage3">四：水鏡の池<small>水たまり＆鏡写し</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage4">五：朽ちた鳴子橋<small>鳴子罠＆新怪異・影法師</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage5">六：忌み宮・奥之院<small>全ギミック＆全7怪異</small></button>
+    <button class="chip-btn mode-btn wide" data-mode="endless">無限参道 (ランダム自動生成)<small>水たまり・鳴子罠・ろうそくも含む深層迷路</small></button>
   </div>
 
   <button id="startBtn" class="primary-btn">参拝を開始する</button>
 
   <div class="sub-nav">
+    <button id="openGuideBtn" class="sub-btn">見分け方</button>
     <button id="openCharmsBtn" class="sub-btn">お守り</button>
     <button id="openStampsBtn" class="sub-btn">御朱印帳</button>
-    <button id="openSettingsBtn" class="sub-btn">設定・更新<span id="updateNewBadge" class="new-badge">NEW</span></button>
+    <button id="openSettingsBtn" class="sub-btn">設定・BGM<span id="updateNewBadge" class="new-badge">NEW</span></button>
   </div>
 
   <button id="openAdminTitleBtn" class="dev-title-btn">[DEV] 管理者ページを開く</button>
-  <div id="versionTag" class="version-tag">v2.2.0</div>
+  <div id="versionTag" class="version-tag">v2.3.0</div>
 </div>
 
 <!-- プレイ中HUD -->
@@ -90,7 +94,7 @@
   <button id="retryBtn" class="primary-btn">タイトルへ戻る</button>
 </div>
 
-<!-- 起動時 自動アップデート通知ポップアップ -->
+<!-- 自動アップデート通知ポップアップ -->
 <div id="updatePopupModal" class="modal-backdrop">
   <div class="modal-box" style="border-color:#38d399;">
     <div class="modal-head">
@@ -110,6 +114,14 @@
   </div>
 </div>
 
+<!-- 見分け方・怪異図鑑モーダル -->
+<div id="guideModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-head"><h3>見分け方 ＆ 怪異図鑑</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div id="guideBody" class="modal-body"></div>
+  </div>
+</div>
+
 <!-- お守りモーダル -->
 <div id="charmsModal" class="modal-backdrop">
   <div class="modal-box">
@@ -121,18 +133,58 @@
 <!-- 御朱印帳モーダル -->
 <div id="stampsModal" class="modal-backdrop">
   <div class="modal-box">
-    <div class="modal-head"><h3>御朱印帳</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div class="modal-head"><h3>御朱印帳（全12種）</h3><button class="mini-btn close-modal">閉じる</button></div>
     <div class="modal-body"><div id="stampGrid" class="stamp-grid"></div></div>
   </div>
 </div>
 
-<!-- 設定＆アプリ内アップデートモーダル -->
+<!-- 設定・BGM・アプリ更新モーダル -->
 <div id="settingsModal" class="modal-backdrop">
   <div class="modal-box">
-    <div class="modal-head"><h3>設定 ＆ アプリ更新</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div class="modal-head"><h3>設定 ＆ BGM ＆ 更新</h3><button class="mini-btn close-modal">閉じる</button></div>
     <div class="modal-body">
+      <div class="bgm-box" style="margin-top:0; margin-bottom:10px;">
+        <div style="font-weight:bold; color:#dfbfff; margin-bottom:4px;">カスタムBGM設定（Gemini生成曲など）</div>
+        <div style="font-size:0.7rem; color:#aaa; margin-bottom:6px;">スマホに保存した MP3 / WAV / M4A 等を各シーンのBGMに設定できます。</div>
+        <div class="adm-row" style="margin-bottom:8px;">
+          <span>BGM音量: <strong id="bgmVolLabel">45%</strong></span>
+          <input id="bgmVolSlider" type="range" min="0" max="100" value="45" style="width:130px;">
+          <button id="bgmStopTest" class="adm-btn">試聴停止</button>
+        </div>
+        <div class="setting-row" style="border-bottom:none; padding:2px 0 8px;">
+          <div><strong style="font-size:0.76rem">怪異接近時のBGMホラー演出</strong><br><small style="color:#999">敵が近いと自動で小音化＆わずかに遅く歪む</small></div>
+          <button id="setBgmFxBtn" class="toggle-btn">ON</button>
+        </div>
+
+        <div class="bgm-slot">
+          <div><strong>タイトル画面</strong><div id="bgmNameTitle" class="bgm-name">未設定</div></div>
+          <div style="display:flex; gap:4px; flex-shrink:0;">
+            <button class="adm-btn bgm-pick" data-slot="title">選択</button>
+            <button class="adm-btn bgm-test" data-slot="title">試聴</button>
+            <button class="adm-btn danger bgm-clear" data-slot="title">解除</button>
+          </div>
+        </div>
+        <div class="bgm-slot">
+          <div><strong>探索中（通常）</strong><div id="bgmNameExplore" class="bgm-name">未設定</div></div>
+          <div style="display:flex; gap:4px; flex-shrink:0;">
+            <button class="adm-btn bgm-pick" data-slot="explore">選択</button>
+            <button class="adm-btn bgm-test" data-slot="explore">試聴</button>
+            <button class="adm-btn danger bgm-clear" data-slot="explore">解除</button>
+          </div>
+        </div>
+        <div class="bgm-slot">
+          <div><strong>丑三つ時（0〜4時）</strong><div id="bgmNameUshimitsu" class="bgm-name">未設定</div></div>
+          <div style="display:flex; gap:4px; flex-shrink:0;">
+            <button class="adm-btn bgm-pick" data-slot="ushimitsu">選択</button>
+            <button class="adm-btn bgm-test" data-slot="ushimitsu">試聴</button>
+            <button class="adm-btn danger bgm-clear" data-slot="ushimitsu">解除</button>
+          </div>
+        </div>
+        <div id="bgmMsg" style="font-size:0.7rem; color:#8dffcf; margin-top:4px;"></div>
+      </div>
+
       <div class="setting-row">
-        <div><strong>起動時の自動更新チェック</strong><br><small style="color:#888">新バージョンがあればポップアップで通知</small></div>
+        <div><strong>起動時の自動更新チェック</strong><br><small style="color:#888">新バージョンがあればポップアップ通知</small></div>
         <button id="setAutoUpdBtn" class="toggle-btn">ON</button>
       </div>
       <div class="setting-row">
@@ -204,15 +256,18 @@
         <div class="adm-row">
           <button id="admAddTicket5" class="adm-btn">参拝札 +5枚</button>
           <button id="admAddRealStep300" class="adm-btn">実歩数 +300歩</button>
-          <button id="admUnlockAllItems" class="adm-btn">全お守り＆御朱印解放</button>
+          <button id="admUnlockAllItems" class="adm-btn">全お守り＆全御朱印解放</button>
         </div>
       </div>
       <div class="adm-card">
-        <h4>参道へ即ジャンプ</h4>
+        <h4>参道へ即ジャンプ（全6＋無限）</h4>
         <div class="adm-row">
-          <button class="adm-btn adm-jump" data-m="stage0">第一参道</button>
-          <button class="adm-btn adm-jump" data-m="stage1">第二参道</button>
-          <button class="adm-btn adm-jump" data-m="stage2">第三参道</button>
+          <button class="adm-btn adm-jump" data-m="stage0">一：霧</button>
+          <button class="adm-btn adm-jump" data-m="stage1">二：裏</button>
+          <button class="adm-btn adm-jump" data-m="stage2">三：堂</button>
+          <button class="adm-btn adm-jump" data-m="stage3">四：池</button>
+          <button class="adm-btn adm-jump" data-m="stage4">五：橋</button>
+          <button class="adm-btn adm-jump" data-m="stage5">六：奥</button>
           <button class="adm-btn adm-jump" data-m="endless" data-f="1">無限1層</button>
           <button class="adm-btn adm-jump" data-m="endless" data-f="5">無限5層</button>
         </div>
@@ -263,7 +318,7 @@
 
     <div id="paneAudio" class="adm-pane">
       <div class="adm-card">
-        <h4>怪異スポーン（全6種）</h4>
+        <h4>怪異スポーン（全7種）</h4>
         <div class="adm-row">
           <button class="adm-btn adm-spawn" data-t="suzunari">鈴鳴</button>
           <button class="adm-btn adm-spawn" data-t="haizuri">這い摺り</button>
@@ -271,6 +326,7 @@
           <button class="adm-btn adm-spawn" data-t="tsuzumi">鼓打ち</button>
           <button class="adm-btn adm-spawn" data-t="warabeuta">童唄</button>
           <button class="adm-btn adm-spawn" data-t="kagami">鏡写し</button>
+          <button class="adm-btn adm-spawn" data-t="kageboushi">影法師</button>
           <button id="admClearEnemies" class="adm-btn danger">全消去</button>
         </div>
       </div>
@@ -287,6 +343,7 @@
           <button class="adm-btn adm-snd" data-s="tsuzumi">鼓打ち</button>
           <button class="adm-btn adm-snd" data-s="warabeuta">童唄</button>
           <button class="adm-btn adm-snd" data-s="kagami">鏡写し</button>
+          <button class="adm-btn adm-snd" data-s="kageboushi">影法師</button>
           <button class="adm-btn adm-snd" data-s="clap">柏手</button>
         </div>
       </div>
@@ -317,6 +374,7 @@
   </div>
 </div>
 
+<script src="sprites.js"></script>
 <script src="audio.js"></script>
 <script src="game.js"></script>
 </body>

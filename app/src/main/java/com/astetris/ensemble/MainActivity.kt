@@ -24,6 +24,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Surface
 import android.view.WindowManager
@@ -32,6 +33,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -62,33 +64,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val handler = Handler(Looper.getMainLooper())
     private var isWebReady = false
 
-    // センサー生値
     private var accelX = 0f
     private var accelY = 9.8f
     private var accelZ = 0f
     private var lightLux = 50f
 
-    // 歩数永続管理
     private var lastRawStep = -1f
     private var totalSteps = 0L
     private var todaySteps = 0L
     private var todayKey = ""
 
-    // バッテリー・充電時間
     private var batteryLevel = 80
     private var isCharging = false
     private var chargeAccumulatedSec = 0L
     private var lastChargeTickMs = 0L
 
-    // マイク音量監視
     @Volatile private var micRunning = false
     @Volatile private var micLevel = 0f
     @Volatile private var micPeak = 0f
     private var micThread: Thread? = null
 
-    // アップデート管理（権限許可後の自動再開対応）
     @Volatile private var isDownloading = false
     private var pendingInstallApk: File? = null
+
+    // BGMピッカー管理
+    private var pendingBgmSlot = "explore"
+    private val bgmPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            savePickedBgm(pendingBgmSlot, uri)
+        }
+    }
 
     private val prefs by lazy { getSharedPreferences("ansanko_v2_prefs", Context.MODE_PRIVATE) }
 
@@ -96,9 +101,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun appVersionName(): String {
         return try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.2.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.3.0"
         } catch (_: Exception) {
-            "2.2.0"
+            "2.3.0"
         }
     }
 
@@ -114,6 +119,81 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             Surface.ROTATION_180 -> 180
             Surface.ROTATION_270 -> 270
             else -> 0
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) return c.getString(idx) ?: "audio"
+                }
+            }
+        } catch (_: Exception) {}
+        return uri.lastPathSegment ?: "選択済みの曲"
+    }
+
+    private fun savePickedBgm(slot: String, uri: Uri) {
+        Thread {
+            try {
+                val safeSlot = if (slot in listOf("title", "explore", "ushimitsu")) slot else "explore"
+                val displayName = queryDisplayName(uri)
+                val ext = displayName.substringAfterLast('.', "mp3").lowercase(Locale.US)
+                val safeExt = if (ext in listOf("mp3", "wav", "m4a", "ogg", "aac", "flac", "opus", "mp4")) ext else "mp3"
+
+                val bgmDir = File(filesDir, "bgm").apply { mkdirs() }
+                // 古い同スロットファイルを掃除
+                bgmDir.listFiles()?.filter { it.name.startsWith("${safeSlot}.") }?.forEach { it.delete() }
+
+                val outFile = File(bgmDir, "${safeSlot}.${safeExt}")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                prefs.edit()
+                    .putString("bgm_name_$safeSlot", displayName)
+                    .putString("bgm_file_$safeSlot", outFile.absolutePath)
+                    .apply()
+
+                notifyBgmListToWeb(safeSlot, "BGMを保存しました: $displayName")
+            } catch (e: Exception) {
+                notifyBgmListToWeb(slot, "BGM読み込み失敗: ${e.message}")
+            }
+        }.start()
+    }
+
+    private fun buildBgmInfoJson(): JSONObject {
+        val obj = JSONObject()
+        val now = System.currentTimeMillis()
+        for (slot in listOf("title", "explore", "ushimitsu")) {
+            val path = prefs.getString("bgm_file_$slot", "") ?: ""
+            val name = prefs.getString("bgm_name_$slot", "") ?: ""
+            val f = if (path.isNotBlank()) File(path) else null
+            val slotObj = JSONObject()
+            if (f != null && f.exists()) {
+                slotObj.put("url", Uri.fromFile(f).toString() + "?t=$now")
+                slotObj.put("name", name.ifBlank { f.name })
+            } else {
+                slotObj.put("url", "")
+                slotObj.put("name", "")
+            }
+            obj.put(slot, slotObj)
+        }
+        return obj
+    }
+
+    private fun notifyBgmListToWeb(changedSlot: String = "", message: String = "") {
+        val payload = JSONObject().apply {
+            put("slots", buildBgmInfoJson())
+            put("changedSlot", changedSlot)
+            put("message", message)
+        }.toString()
+        runOnUiThread {
+            if (isWebReady) {
+                webView.evaluateJavascript("if(window.onNativeBgmUpdated){window.onNativeBgmUpdated($payload);}", null)
+            }
         }
     }
 
@@ -148,7 +228,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 todaySteps = 0L
                 prefs.edit().putString("today_key", todayKey).putLong("today_steps", 0L).apply()
             }
-
             if (isCharging) {
                 val now = System.currentTimeMillis()
                 if (lastChargeTickMs > 0L) {
@@ -163,7 +242,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     lastChargeTickMs = now
                 }
             }
-
             pushStateToWeb()
             handler.postDelayed(this, 100L)
         }
@@ -202,6 +280,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = true
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = true
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_NO_CACHE
             setSupportZoom(false)
@@ -213,6 +295,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             override fun onPageFinished(view: WebView?, url: String?) {
                 isWebReady = true
                 pushStateToWeb()
+                notifyBgmListToWeb()
             }
         }
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -245,7 +328,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         startMicMonitor()
         handler.post(updateRunnable)
 
-        // インストール権限の許可画面から戻ったら、そのままインストーラーを自動起動
         val pending = pendingInstallApk
         if (pending != null && pending.exists()) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -266,27 +348,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun startMicMonitor() {
         if (micRunning) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            return
-        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         micRunning = true
         micThread = Thread {
             var recorder: AudioRecord? = null
             try {
                 val sampleRate = 8000
-                val minBuf = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
+                val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (minBuf <= 0) return@Thread
-                recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf
-                )
+                recorder = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) return@Thread
                 val buf = ShortArray(minBuf / 2)
                 recorder.startRecording()
@@ -330,9 +400,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 accelY = accelY * 0.7f + event.values[1] * 0.3f
                 accelZ = accelZ * 0.7f + event.values[2] * 0.3f
             }
-            Sensor.TYPE_LIGHT -> {
-                lightLux = event.values[0]
-            }
+            Sensor.TYPE_LIGHT -> lightLux = event.values[0]
             Sensor.TYPE_STEP_COUNTER -> {
                 val raw = event.values[0]
                 if (lastRawStep < 0f) {
@@ -340,29 +408,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     prefs.edit().putFloat("last_raw_step", lastRawStep).apply()
                 } else if (raw < lastRawStep) {
                     val diff = raw.toLong().coerceAtLeast(0L)
-                    if (diff > 0L) {
-                        totalSteps += diff
-                        todaySteps += diff
-                    }
+                    if (diff > 0L) { totalSteps += diff; todaySteps += diff }
                     lastRawStep = raw
-                    prefs.edit()
-                        .putLong("total_steps", totalSteps)
-                        .putLong("today_steps", todaySteps)
-                        .putString("today_key", todayKey)
-                        .putFloat("last_raw_step", lastRawStep)
-                        .apply()
+                    prefs.edit().putLong("total_steps", totalSteps).putLong("today_steps", todaySteps)
+                        .putString("today_key", todayKey).putFloat("last_raw_step", lastRawStep).apply()
                 } else {
                     val diff = (raw - lastRawStep).toLong()
                     if (diff > 0L) {
-                        totalSteps += diff
-                        todaySteps += diff
-                        lastRawStep = raw
-                        prefs.edit()
-                            .putLong("total_steps", totalSteps)
-                            .putLong("today_steps", todaySteps)
-                            .putString("today_key", todayKey)
-                            .putFloat("last_raw_step", lastRawStep)
-                            .apply()
+                        totalSteps += diff; todaySteps += diff; lastRawStep = raw
+                        prefs.edit().putLong("total_steps", totalSteps).putLong("today_steps", todaySteps)
+                            .putString("today_key", todayKey).putFloat("last_raw_step", lastRawStep).apply()
                     }
                 }
             }
@@ -376,31 +431,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             cur.toFloat() / max.toFloat()
-        } catch (_: Exception) {
-            0.7f
-        }
+        } catch (_: Exception) { 0.7f }
     }
 
     private fun buildStateJson(): String {
-        val peak = micPeak
-        micPeak = 0f
-        val obj = JSONObject()
-        obj.put("ax", accelX.toDouble())
-        obj.put("ay", accelY.toDouble())
-        obj.put("az", accelZ.toDouble())
-        obj.put("displayRotation", getDisplayRotationDeg())
-        obj.put("lux", lightLux.toDouble())
-        obj.put("micLevel", micLevel.toDouble())
-        obj.put("micPeak", peak.toDouble())
-        obj.put("hasMicPerm", ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-        obj.put("mediaVol", getMediaVolumeRatio().toDouble())
-        obj.put("totalSteps", totalSteps)
-        obj.put("todaySteps", todaySteps)
-        obj.put("battery", batteryLevel)
-        obj.put("charging", isCharging)
-        obj.put("chargeSec", chargeAccumulatedSec)
-        obj.put("version", appVersionName())
-        return obj.toString()
+        val peak = micPeak; micPeak = 0f
+        return JSONObject().apply {
+            put("ax", accelX.toDouble())
+            put("ay", accelY.toDouble())
+            put("az", accelZ.toDouble())
+            put("displayRotation", getDisplayRotationDeg())
+            put("lux", lightLux.toDouble())
+            put("micLevel", micLevel.toDouble())
+            put("micPeak", peak.toDouble())
+            put("hasMicPerm", ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            put("mediaVol", getMediaVolumeRatio().toDouble())
+            put("totalSteps", totalSteps)
+            put("todaySteps", todaySteps)
+            put("battery", batteryLevel)
+            put("charging", isCharging)
+            put("chargeSec", chargeAccumulatedSec)
+            put("version", appVersionName())
+        }.toString()
     }
 
     private fun pushStateToWeb() {
@@ -434,9 +486,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 conn.disconnect()
                 currentUrl = loc
                 redirects++
-            } else {
-                return conn
-            }
+            } else return conn
         }
         throw RuntimeException("リダイレクト回数が上限を超えました")
     }
@@ -448,21 +498,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 put("type", "need_install_perm")
                 put("message", "「この提供元のアプリを許可」をONにして戻ると、自動で更新画面が開きます。")
             })
-            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                 data = Uri.parse("package:$packageName")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
+            })
             return
         }
-
         val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        startActivity(Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
+        })
     }
 
     inner class AndroidBridge {
@@ -470,9 +517,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun vibrateOneShot(durationMs: Long, amplitude: Int) {
             try {
                 if (!vibrator.hasVibrator()) return
-                val amp = amplitude.coerceIn(1, 255)
-                val dur = durationMs.coerceIn(10L, 2000L)
-                vibrator.vibrate(VibrationEffect.createOneShot(dur, amp))
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceIn(10L, 2000L), amplitude.coerceIn(1, 255)))
             } catch (_: Exception) {}
         }
 
@@ -498,27 +543,42 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun addDebugSteps(delta: Long) {
             totalSteps = (totalSteps + delta).coerceAtLeast(0L)
             todaySteps = (todaySteps + delta).coerceAtLeast(0L)
-            prefs.edit()
-                .putLong("total_steps", totalSteps)
-                .putLong("today_steps", todaySteps)
-                .apply()
+            prefs.edit().putLong("total_steps", totalSteps).putLong("today_steps", todaySteps).apply()
         }
 
         @JavascriptInterface
         fun requestPermissionsAgain() {
+            runOnUiThread { requestInitialPermissions(); startMicMonitor() }
+        }
+
+        @JavascriptInterface
+        fun pickBgmFile(slot: String) {
             runOnUiThread {
-                requestInitialPermissions()
-                startMicMonitor()
+                pendingBgmSlot = slot
+                try {
+                    bgmPickerLauncher.launch(arrayOf("audio/*"))
+                } catch (_: Exception) {
+                    bgmPickerLauncher.launch(arrayOf("*/*"))
+                }
             }
         }
 
         @JavascriptInterface
+        fun clearBgmFile(slot: String) {
+            val safeSlot = if (slot in listOf("title", "explore", "ushimitsu")) slot else "explore"
+            val path = prefs.getString("bgm_file_$safeSlot", "") ?: ""
+            if (path.isNotBlank()) try { File(path).delete() } catch (_: Exception) {}
+            prefs.edit().remove("bgm_file_$safeSlot").remove("bgm_name_$safeSlot").apply()
+            notifyBgmListToWeb(safeSlot, "BGMを解除しました")
+        }
+
+        @JavascriptInterface
+        fun getBgmInfoJson(): String = buildBgmInfoJson().toString()
+
+        @JavascriptInterface
         fun openUrlInBrowser(urlStr: String) {
             try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlStr)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(intent)
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlStr)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             } catch (_: Exception) {}
         }
 
@@ -529,53 +589,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun checkUpdate(repoSlug: String, silent: Boolean) {
             Thread {
                 try {
-                    val apiUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
-                    val conn = openConnectionFollowRedirects(apiUrl)
+                    val conn = openConnectionFollowRedirects("https://api.github.com/repos/$repoSlug/releases/latest")
                     conn.setRequestProperty("Accept", "application/vnd.github+json")
                     val code = conn.responseCode
                     if (code != 200) {
-                        emitUpdateEvent(JSONObject().apply {
-                            put("type", "check_error")
-                            put("silent", silent)
-                            put("message", "リリース取得失敗 (HTTP $code)")
-                        })
+                        emitUpdateEvent(JSONObject().apply { put("type", "check_error"); put("silent", silent); put("message", "リリース取得失敗 (HTTP $code)") })
                         return@Thread
                     }
-                    val bodyText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                    val json = JSONObject(bodyText)
-                    val tag = json.optString("tag_name", "")
-                    val notes = json.optString("body", "")
-                    val releaseUrl = json.optString("html_url", "https://github.com/$repoSlug/releases")
+                    val json = JSONObject(BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() })
                     val assets = json.optJSONArray("assets")
-                    var apkUrl = ""
-                    var apkName = ""
+                    var apkUrl = ""; var apkName = ""
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
                             val a = assets.getJSONObject(i)
-                            val name = a.optString("name", "")
-                            if (name.endsWith(".apk")) {
+                            if (a.optString("name", "").endsWith(".apk")) {
                                 apkUrl = a.optString("browser_download_url", "")
-                                apkName = name
+                                apkName = a.optString("name", "")
                                 break
                             }
                         }
                     }
                     emitUpdateEvent(JSONObject().apply {
-                        put("type", "check_result")
-                        put("silent", silent)
+                        put("type", "check_result"); put("silent", silent)
                         put("currentVersion", appVersionName())
-                        put("latestTag", tag)
-                        put("notes", notes)
-                        put("releaseUrl", releaseUrl)
-                        put("apkUrl", apkUrl)
-                        put("apkName", apkName)
+                        put("latestTag", json.optString("tag_name", ""))
+                        put("notes", json.optString("body", ""))
+                        put("releaseUrl", json.optString("html_url", "https://github.com/$repoSlug/releases"))
+                        put("apkUrl", apkUrl); put("apkName", apkName)
                     })
                 } catch (e: Exception) {
-                    emitUpdateEvent(JSONObject().apply {
-                        put("type", "check_error")
-                        put("silent", silent)
-                        put("message", "通信エラー: ${e.message}")
-                    })
+                    emitUpdateEvent(JSONObject().apply { put("type", "check_error"); put("silent", silent); put("message", "通信エラー: ${e.message}") })
                 }
             }.start()
         }
@@ -586,53 +629,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             isDownloading = true
             Thread {
                 try {
-                    emitUpdateEvent(JSONObject().apply {
-                        put("type", "dl_progress")
-                        put("percent", 0)
-                        put("message", "ダウンロードを開始しています…")
-                    })
+                    emitUpdateEvent(JSONObject().apply { put("type", "dl_progress"); put("percent", 0); put("message", "ダウンロードを開始しています…") })
                     val conn = openConnectionFollowRedirects(apkUrl)
                     val totalBytes = conn.contentLengthLong
-                    val dir = File(cacheDir, "updates").apply { mkdirs() }
-                    val outFile = File(dir, "ansanko-update.apk")
-
+                    val outFile = File(File(cacheDir, "updates").apply { mkdirs() }, "ansanko-update.apk")
                     conn.inputStream.use { input ->
                         FileOutputStream(outFile).use { output ->
                             val buf = ByteArray(16384)
-                            var downloaded = 0L
-                            var lastPct = -1
+                            var downloaded = 0L; var lastPct = -1
                             while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                output.write(buf, 0, n)
-                                downloaded += n
+                                val n = input.read(buf); if (n <= 0) break
+                                output.write(buf, 0, n); downloaded += n
                                 val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt() else -1
                                 if (pct != lastPct && (pct % 3 == 0 || pct == 100 || pct < 0)) {
                                     lastPct = pct
                                     val mb = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
                                     val totMb = if (totalBytes > 0) String.format(Locale.US, "/%.1fMB", totalBytes / (1024.0 * 1024.0)) else "MB"
                                     emitUpdateEvent(JSONObject().apply {
-                                        put("type", "dl_progress")
-                                        put("percent", pct.coerceAtLeast(0))
+                                        put("type", "dl_progress"); put("percent", pct.coerceAtLeast(0))
                                         put("message", if (pct >= 0) "ダウンロード中... $pct% ($mb$totMb)" else "ダウンロード中... ${mb}MB")
                                     })
                                 }
                             }
                         }
                     }
-                    emitUpdateEvent(JSONObject().apply {
-                        put("type", "dl_complete")
-                        put("message", "ダウンロード完了！更新画面を開きます…")
-                    })
+                    emitUpdateEvent(JSONObject().apply { put("type", "dl_complete"); put("message", "ダウンロード完了！更新画面を開きます…") })
                     runOnUiThread { installApkFile(outFile) }
                 } catch (e: Exception) {
-                    emitUpdateEvent(JSONObject().apply {
-                        put("type", "dl_error")
-                        put("message", "ダウンロード失敗: ${e.message}")
-                    })
-                } finally {
-                    isDownloading = false
-                }
+                    emitUpdateEvent(JSONObject().apply { put("type", "dl_error"); put("message", "ダウンロード失敗: ${e.message}") })
+                } finally { isDownloading = false }
             }.start()
         }
     }
