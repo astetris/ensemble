@@ -86,7 +86,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var micPeak = 0f
     private var micThread: Thread? = null
 
+    // アップデート管理（権限許可後の自動再開対応）
     @Volatile private var isDownloading = false
+    private var pendingInstallApk: File? = null
 
     private val prefs by lazy { getSharedPreferences("ansanko_v2_prefs", Context.MODE_PRIVATE) }
 
@@ -94,9 +96,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun appVersionName(): String {
         return try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.1.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.2.0"
         } catch (_: Exception) {
-            "2.1.0"
+            "2.2.0"
         }
     }
 
@@ -242,6 +244,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         startMicMonitor()
         handler.post(updateRunnable)
+
+        // インストール権限の許可画面から戻ったら、そのままインストーラーを自動起動
+        val pending = pendingInstallApk
+        if (pending != null && pending.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                pendingInstallApk = null
+                installApkFile(pending)
+            }
+        }
     }
 
     override fun onPause() {
@@ -328,7 +339,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     lastRawStep = raw
                     prefs.edit().putFloat("last_raw_step", lastRawStep).apply()
                 } else if (raw < lastRawStep) {
-                    // 端末再起動でカウンタがリセットされた場合、再起動後に歩いた分をそのまま回収
                     val diff = raw.toLong().coerceAtLeast(0L)
                     if (diff > 0L) {
                         totalSteps += diff
@@ -433,9 +443,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun installApkFile(apkFile: File) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = apkFile
             emitUpdateEvent(JSONObject().apply {
                 put("type", "need_install_perm")
-                put("message", "「不明なアプリのインストール」を許可してからもう一度押してください。")
+                put("message", "「この提供元のアプリを許可」をONにして戻ると、自動で更新画面が開きます。")
             })
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                 data = Uri.parse("package:$packageName")
@@ -502,10 +513,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         @JavascriptInterface
+        fun openUrlInBrowser(urlStr: String) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlStr)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun getAppVersion(): String = appVersionName()
 
         @JavascriptInterface
-        fun checkUpdate(repoSlug: String) {
+        fun checkUpdate(repoSlug: String, silent: Boolean) {
             Thread {
                 try {
                     val apiUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
@@ -515,6 +536,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     if (code != 200) {
                         emitUpdateEvent(JSONObject().apply {
                             put("type", "check_error")
+                            put("silent", silent)
                             put("message", "リリース取得失敗 (HTTP $code)")
                         })
                         return@Thread
@@ -523,6 +545,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     val json = JSONObject(bodyText)
                     val tag = json.optString("tag_name", "")
                     val notes = json.optString("body", "")
+                    val releaseUrl = json.optString("html_url", "https://github.com/$repoSlug/releases")
                     val assets = json.optJSONArray("assets")
                     var apkUrl = ""
                     var apkName = ""
@@ -539,15 +562,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                     emitUpdateEvent(JSONObject().apply {
                         put("type", "check_result")
+                        put("silent", silent)
                         put("currentVersion", appVersionName())
                         put("latestTag", tag)
                         put("notes", notes)
+                        put("releaseUrl", releaseUrl)
                         put("apkUrl", apkUrl)
                         put("apkName", apkName)
                     })
                 } catch (e: Exception) {
                     emitUpdateEvent(JSONObject().apply {
                         put("type", "check_error")
+                        put("silent", silent)
                         put("message", "通信エラー: ${e.message}")
                     })
                 }
@@ -581,12 +607,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                                 output.write(buf, 0, n)
                                 downloaded += n
                                 val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt() else -1
-                                if (pct != lastPct && (pct % 4 == 0 || pct == 100 || pct < 0)) {
+                                if (pct != lastPct && (pct % 3 == 0 || pct == 100 || pct < 0)) {
                                     lastPct = pct
+                                    val mb = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
+                                    val totMb = if (totalBytes > 0) String.format(Locale.US, "/%.1fMB", totalBytes / (1024.0 * 1024.0)) else "MB"
                                     emitUpdateEvent(JSONObject().apply {
                                         put("type", "dl_progress")
                                         put("percent", pct.coerceAtLeast(0))
-                                        put("message", if (pct >= 0) "ダウンロード中... $pct%" else "ダウンロード中... ${downloaded / 1024}KB")
+                                        put("message", if (pct >= 0) "ダウンロード中... $pct% ($mb$totMb)" else "ダウンロード中... ${mb}MB")
                                     })
                                 }
                             }
@@ -594,7 +622,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                     emitUpdateEvent(JSONObject().apply {
                         put("type", "dl_complete")
-                        put("message", "ダウンロード完了。インストーラーを起動します…")
+                        put("message", "ダウンロード完了！更新画面を開きます…")
                     })
                     runOnUiThread { installApkFile(outFile) }
                 } catch (e: Exception) {

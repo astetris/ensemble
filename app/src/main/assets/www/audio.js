@@ -126,8 +126,7 @@ window.AudioEngine = (() => {
     if (!ctx) return;
     const now = ctx.currentTime;
     const pan = createPanner(x, y, maxD);
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
+    const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = "sine";
     o.frequency.setValueAtTime(290, now);
     o.frequency.exponentialRampToValueAtTime(118, now + 0.22);
@@ -145,10 +144,8 @@ window.AudioEngine = (() => {
     const pan = createPanner(x, y, maxD);
     [440, 466.16, 587.33, 440].forEach((f, idx) => {
       const t = now + idx * 0.28;
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = "triangle";
-      o.frequency.setValueAtTime(f, t);
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle"; o.frequency.setValueAtTime(f, t);
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.24, t + 0.04);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
@@ -161,8 +158,7 @@ window.AudioEngine = (() => {
     if (!ctx) return;
     const now = ctx.currentTime;
     const pan = createPanner(x, y, maxD);
-    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
-    const g = ctx.createGain();
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
     o1.type = "sine"; o2.type = "sine";
     o1.frequency.setValueAtTime(1680, now);
     o2.frequency.setValueAtTime(1715, now);
@@ -178,11 +174,8 @@ window.AudioEngine = (() => {
     if (!ctx) return;
     const now = ctx.currentTime;
     [0, 0.14, 0.30].forEach((d, i) => {
-      const src = ctx.createBufferSource();
-      src.buffer = noiseBuffer;
-      const flt = ctx.createBiquadFilter();
-      flt.type = "bandpass";
-      flt.frequency.value = 1450 - i * 240;
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer;
+      const flt = ctx.createBiquadFilter(); flt.type = "bandpass"; flt.frequency.value = 1450 - i * 240;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.55 / (i + 1), now + d);
       g.gain.exponentialRampToValueAtTime(0.001, now + d + 0.12);
@@ -233,8 +226,7 @@ window.AudioEngine = (() => {
   function playJumpscare() {
     if (!ctx) return;
     const now = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer;
+    const src = ctx.createBufferSource(); src.buffer = noiseBuffer;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.55, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.7);

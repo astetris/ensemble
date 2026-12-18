@@ -1,5 +1,6 @@
 (() => {
   const REPO_SLUG = "astetris/ensemble";
+  const FALLBACK_VERSION = "2.2.0";
   const SAVE_KEY = "ansanko_ensemble_save_v2";
   const STEPS_PER_TICKET = 300;
   const MAX_TICKETS = 10;
@@ -22,14 +23,32 @@
     consumeChargeSec(sec) { if (this.hasNative()) window.AndroidBridge.consumeChargeSec(sec); },
     addDebugSteps(delta) { if (this.hasNative()) window.AndroidBridge.addDebugSteps(delta); },
     requestPermissions() { if (this.hasNative()) window.AndroidBridge.requestPermissionsAgain(); },
-    checkUpdate() {
-      if (this.hasNative()) window.AndroidBridge.checkUpdate(REPO_SLUG);
-      else handleUpdateEvent({ type: "check_error", message: "ブラウザ環境ではAPK更新は利用できません" });
+    openBrowser(url) {
+      if (this.hasNative()) window.AndroidBridge.openUrlInBrowser(url);
+      else window.open(url, "_blank");
+    },
+    checkUpdate(silent = false) {
+      if (this.hasNative()) window.AndroidBridge.checkUpdate(REPO_SLUG, !!silent);
+      else if (!silent) handleUpdateEvent({ type: "check_error", silent: false, message: "ブラウザ環境ではAPK更新は利用できません" });
     },
     downloadApk(url) {
       if (this.hasNative()) window.AndroidBridge.downloadAndInstallApk(url);
     }
   };
+
+  // 正確な数値バージョン比較
+  function isNewerVersion(latestTag, currentVer) {
+    const parse = v => String(v || "0").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    const a = parse(latestTag);
+    const b = parse(currentVer);
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+      const x = a[i] || 0, y = b[i] || 0;
+      if (x > y) return true;
+      if (x < y) return false;
+    }
+    return false;
+  }
 
   // =========================================================
   // マスター定義
@@ -121,9 +140,6 @@
     }
   ];
 
-  // =========================================================
-  // セーブデータ
-  // =========================================================
   function todayStr() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -134,7 +150,7 @@
       tickets: 3, freePlayDate: "", stepMilestone: 0,
       unlockedCharms: ["migawari"], equippedCharms: ["migawari"],
       stamps: [], bestEndless: 0,
-      settings: { lightSensor: true, micSensor: true, volumeHorror: true }
+      settings: { lightSensor: true, micSensor: true, volumeHorror: true, autoCheckUpdate: true }
     };
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
@@ -145,9 +161,6 @@
   let Save = loadSave();
   function persistSave() { localStorage.setItem(SAVE_KEY, JSON.stringify(Save)); }
 
-  // =========================================================
-  // ゲーム状態
-  // =========================================================
   const State = {
     running: false,
     diffKey: "normal",
@@ -172,7 +185,7 @@
       ax: 0, ay: 9.8, az: 0, displayRotation: 0,
       lux: 45, micLevel: 0, micPeak: 0, hasMicPerm: false,
       mediaVol: 0.7, totalSteps: 0, todaySteps: 0, battery: 80, charging: false,
-      chargeSec: 60, version: "2.1.0"
+      chargeSec: 60, version: FALLBACK_VERSION
     },
     admin: {
       unlocked: false, radar: false, godMode: false, freeTickets: false,
@@ -183,7 +196,8 @@
     lastVibAmp: 0,
     dangerLevel: 0,
     bannerTimer: 0,
-    latestRelease: null
+    latestRelease: null,
+    dismissedUpdateTag: ""
   };
 
   function isUshimitsuNow() {
@@ -204,9 +218,6 @@
     if (!Save.unlockedCharms.includes(id)) { Save.unlockedCharms.push(id); persistSave(); }
   }
 
-  // =========================================================
-  // 無限参道ジェネレーター
-  // =========================================================
   function generateEndlessStage(floor) {
     const size = Math.min(15, 9 + Math.floor((floor - 1) / 2) * 2);
     const grid = Array.from({ length: size }, () => Array(size).fill("1"));
@@ -272,34 +283,69 @@
     refreshTitleTicketUI();
   };
 
+  function syncUpdateProgressUI(percent, message, isError = false, isDone = false) {
+    const col = isError ? "#ff8a93" : (isDone ? "#8dffcf" : "#dce6f2");
+    const html = `<span style="color:${col}">${message}</span>`;
+    document.getElementById("updStatus").innerHTML = html;
+    document.getElementById("popUpdStatus").innerHTML = html;
+
+    const showBar = !isError && percent >= 0;
+    document.getElementById("updProgWrap").style.display = showBar ? "block" : "none";
+    document.getElementById("popProgWrap").style.display = showBar ? "block" : "none";
+    if (showBar) {
+      document.getElementById("updProgFill").style.width = `${percent}%`;
+      document.getElementById("popProgFill").style.width = `${percent}%`;
+    }
+  }
+
   function handleUpdateEvent(ev) {
-    const statusEl = document.getElementById("updStatus");
     const dlBtn = document.getElementById("updDownloadBtn");
-    const barWrap = document.getElementById("updProgWrap");
-    const barFill = document.getElementById("updProgFill");
+    const brBtn = document.getElementById("updBrowserBtn");
+    const badge = document.getElementById("updateNewBadge");
 
     if (ev.type === "check_result") {
       State.latestRelease = ev;
-      const cur = (ev.currentVersion || "2.1.0").replace(/^v/, "");
-      const lat = (ev.latestTag || "").replace(/^v/, "");
-      if (lat && lat !== cur && ev.apkUrl) {
-        statusEl.innerHTML = `<strong style="color:#8dffcf">最新版 ${ev.latestTag} が見つかりました！</strong><br>現在: v${cur}<br><small>${(ev.notes || "").slice(0, 120)}</small>`;
+      const cur = ev.currentVersion || FALLBACK_VERSION;
+      const hasNew = isNewerVersion(ev.latestTag, cur) && !!ev.apkUrl;
+
+      if (hasNew) {
+        badge.style.display = "inline-block";
         dlBtn.style.display = "inline-block";
         dlBtn.dataset.url = ev.apkUrl;
+        brBtn.style.display = "inline-block";
+        brBtn.dataset.url = ev.releaseUrl;
+
+        document.getElementById("updStatus").innerHTML =
+          `<strong style="color:#8dffcf">最新版 ${ev.latestTag} が公開されています！</strong>（現在: v${cur}）`;
+
+        // ポップアップ内容をセットして表示（起動時チェック時、または未非表示時）
+        document.getElementById("popVerLine").textContent = `v${cur}  →  ${ev.latestTag}`;
+        document.getElementById("popNotes").textContent = (ev.notes || "最新の改善と修正が含まれています。").trim();
+        document.getElementById("popNowBtn").dataset.url = ev.apkUrl;
+        document.getElementById("popBrowserBtn").dataset.url = ev.releaseUrl;
+        document.getElementById("popUpdStatus").textContent = "ボタン1つでアプリ内からそのまま更新できます。";
+        document.getElementById("popProgWrap").style.display = "none";
+
+        if (ev.silent && !State.running && State.dismissedUpdateTag !== ev.latestTag) {
+          document.getElementById("updatePopupModal").style.display = "flex";
+        }
       } else {
-        statusEl.textContent = `最新バージョン (v${cur}) です。更新はありません。`;
+        badge.style.display = "none";
         dlBtn.style.display = "none";
+        brBtn.style.display = ev.releaseUrl ? "inline-block" : "none";
+        if (ev.releaseUrl) brBtn.dataset.url = ev.releaseUrl;
+        if (!ev.silent) {
+          document.getElementById("updStatus").textContent = `最新バージョン (v${cur}) です。更新はありません。`;
+        }
       }
-    } else if (ev.type === "check_error" || ev.type === "dl_error" || ev.type === "need_install_perm") {
-      statusEl.innerHTML = `<span style="color:#ff8a93">${ev.message}</span>`;
-      barWrap.style.display = "none";
+    } else if (ev.type === "check_error") {
+      if (!ev.silent) syncUpdateProgressUI(-1, ev.message, true, false);
+    } else if (ev.type === "dl_error" || ev.type === "need_install_perm") {
+      syncUpdateProgressUI(-1, ev.message, true, false);
     } else if (ev.type === "dl_progress") {
-      statusEl.textContent = ev.message;
-      barWrap.style.display = "block";
-      barFill.style.width = `${ev.percent}%`;
+      syncUpdateProgressUI(ev.percent, ev.message, false, false);
     } else if (ev.type === "dl_complete") {
-      statusEl.innerHTML = `<span style="color:#8dffcf">${ev.message}</span>`;
-      barFill.style.width = "100%";
+      syncUpdateProgressUI(100, ev.message, false, true);
     }
   }
   window.onNativeUpdateEvent = handleUpdateEvent;
@@ -429,7 +475,7 @@
   }
 
   // =========================================================
-  // マルチタッチ完全対応（Pointer Events: 移動＋視点＋全ボタン同時押し可）
+  // マルチタッチ完全対応（Pointer Events）
   // =========================================================
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
@@ -447,10 +493,7 @@
     document.querySelectorAll(".pressed").forEach(el => el.classList.remove("pressed"));
   }
 
-  function resize() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-  }
+  function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
   window.addEventListener("resize", resize);
   window.addEventListener("orientationchange", () => setTimeout(resize, 120));
   resize();
@@ -461,7 +504,6 @@
     const isLandscape = canvas.width > canvas.height;
     const isRightZone = e.clientX >= canvas.width * 0.5;
 
-    // 横画面は左半分=移動 / 右半分=視点回転。縦画面は1本目=移動 / 2本目=視点回転。
     if (!stick.active && (!isLandscape || !isRightZone)) {
       stick = { active: true, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0 };
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -474,8 +516,7 @@
   canvas.addEventListener("pointermove", (e) => {
     if (!State.running) return;
     if (stick.active && e.pointerId === stick.pointerId) {
-      const rx = e.clientX - stick.sx;
-      const ry = e.clientY - stick.sy;
+      const rx = e.clientX - stick.sx, ry = e.clientY - stick.sy;
       const len = Math.hypot(rx, ry);
       stick.dx = len > 6 ? rx / Math.max(len, 60) : 0;
       stick.dy = len > 6 ? ry / Math.max(len, 60) : 0;
@@ -498,12 +539,10 @@
   canvas.addEventListener("pointercancel", releaseCanvasPointer);
   canvas.addEventListener("lostpointercapture", releaseCanvasPointer);
 
-  // 回転ボタン（指IDごとにSet管理で同時押し安全）
   function bindMultiTouchHold(id, idSet) {
     const el = document.getElementById(id);
     el.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); e.stopPropagation();
       idSet.add(e.pointerId);
       el.classList.add("pressed");
       try { el.setPointerCapture(e.pointerId); } catch (_) {}
@@ -519,12 +558,10 @@
   bindMultiTouchHold("turnLeftBtn", turnLeftIds);
   bindMultiTouchHold("turnRightBtn", turnRightIds);
 
-  // アクションボタン（pointerdown即時反応でスティック操作中でも取りこぼしゼロ）
   function bindMultiTouchTap(id, handler) {
     const el = document.getElementById(id);
     el.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); e.stopPropagation();
       el.classList.add("pressed");
       handler();
       setTimeout(() => el.classList.remove("pressed"), 110);
@@ -534,7 +571,6 @@
   bindMultiTouchTap("lightBtn", triggerLight);
   bindMultiTouchTap("sealBtn", triggerSeal);
 
-  // PCテスト用キーボード
   const keys = {};
   window.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
   window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
@@ -555,21 +591,15 @@
     const mediaVol = State.admin.spoof ? State.admin.spoofVol : State.native.mediaVol;
     const rot = State.native.displayRotation || 0;
 
-    // 姿勢・傾き判定（縦横の回転角に対応）
     if (State.admin.spoof) {
       State.posture = State.admin.spoofPosture;
       State.leanX = 0;
     } else {
       const { ax, ay, az } = State.native;
-      if (az < -7.2) {
-        State.posture = "facedown";
-      } else if (ay < -6.2 || rot === 180) {
-        State.posture = "upsidedown";
-      } else {
-        State.posture = "normal";
-      }
+      if (az < -7.2) State.posture = "facedown";
+      else if (ay < -6.2 || rot === 180) State.posture = "upsidedown";
+      else State.posture = "normal";
 
-      // 画面向きに応じた左右傾き軸の自動補正
       let rawLean = ax;
       if (rot === 90) rawLean = -ay;
       else if (rot === 270) rawLean = ay;
@@ -612,7 +642,6 @@
 
     document.getElementById("hideOverlay").style.display = State.posture === "facedown" ? "flex" : "none";
 
-    // プレイヤー回転・移動（マルチタッチ同時対応）
     let turnInput = (turnRightIds.size > 0 ? 1 : 0) - (turnLeftIds.size > 0 ? 1 : 0);
     if (keys["q"] || keys["arrowleft"]) turnInput -= 1;
     if (keys["e"] || keys["arrowright"]) turnInput += 1;
@@ -657,15 +686,13 @@
     State.ripples.forEach(r => { r.r += 4.3 * dt; r.alpha = Math.max(0, 1 - r.r / r.maxR); });
     State.ripples = State.ripples.filter(r => r.alpha > 0.01);
 
-    // 怪異AI
     let minEnemyDist = 99;
     let tsuzumiJamming = false;
     const emBonus = isCharging ? 2.6 : 0;
     const audioMaxD = hasCharm("senri") ? 22 : 14;
 
     for (const en of State.enemies) {
-      const dx = State.player.x - en.x;
-      const dy = State.player.y - en.y;
+      const dx = State.player.x - en.x, dy = State.player.y - en.y;
       const dist = Math.hypot(dx, dy);
       if (dist < minEnemyDist) minEnemyDist = dist;
 
@@ -700,26 +727,12 @@
 
       en.soundTimer -= dt;
       if (en.soundTimer <= 0) {
-        if (en.type === "suzunari") {
-          AudioEngine.playSuzunari(en.x, en.y, audioMaxD);
-          en.soundTimer = en.alert > 0.3 ? 1.55 : 2.5;
-          en.silentDashTimer = 0.8;
-        } else if (en.type === "haizuri") {
-          AudioEngine.playHaizuri(en.x, en.y, audioMaxD);
-          en.soundTimer = 1.2;
-        } else if (en.type === "ikitsugi") {
-          AudioEngine.playIkitsugi(en.x, en.y, audioMaxD);
-          en.soundTimer = 1.85;
-        } else if (en.type === "tsuzumi") {
-          AudioEngine.playTsuzumi(en.x, en.y, audioMaxD);
-          en.soundTimer = 1.4;
-        } else if (en.type === "warabeuta") {
-          AudioEngine.playWarabeuta(en.x, en.y, audioMaxD);
-          en.soundTimer = 2.4;
-        } else if (en.type === "kagami") {
-          AudioEngine.playKagami(en.x, en.y, audioMaxD);
-          en.soundTimer = 2.1;
-        }
+        if (en.type === "suzunari") { AudioEngine.playSuzunari(en.x, en.y, audioMaxD); en.soundTimer = en.alert > 0.3 ? 1.55 : 2.5; en.silentDashTimer = 0.8; }
+        else if (en.type === "haizuri") { AudioEngine.playHaizuri(en.x, en.y, audioMaxD); en.soundTimer = 1.2; }
+        else if (en.type === "ikitsugi") { AudioEngine.playIkitsugi(en.x, en.y, audioMaxD); en.soundTimer = 1.85; }
+        else if (en.type === "tsuzumi") { AudioEngine.playTsuzumi(en.x, en.y, audioMaxD); en.soundTimer = 1.4; }
+        else if (en.type === "warabeuta") { AudioEngine.playWarabeuta(en.x, en.y, audioMaxD); en.soundTimer = 2.4; }
+        else if (en.type === "kagami") { AudioEngine.playKagami(en.x, en.y, audioMaxD); en.soundTimer = 2.1; }
       }
 
       if (en.type === "kagami" && !volPanic) {
@@ -728,24 +741,16 @@
         if (!isWall(en.x, en.y + ky)) en.y += ky;
       } else {
         let spd = 0.65;
-        if (en.type === "suzunari") {
-          en.silentDashTimer = Math.max(0, en.silentDashTimer - dt);
-          spd = (en.alert > 0.2 && en.silentDashTimer <= 0.15) ? 1.9 : 0.45;
-        } else if (en.type === "haizuri") {
-          spd = en.alert > 0.2 ? 1.38 : 0.6;
-        } else if (en.type === "ikitsugi") {
-          spd = hidden ? 0.32 : (en.alert > 0.2 ? 1.48 : 0.7);
-        } else if (en.type === "tsuzumi") {
-          spd = en.alert > 0.2 ? 1.15 : 0.75;
-        } else if (en.type === "warabeuta") {
-          spd = lookingAtWarabe ? 2.15 : (en.alert > 0.2 ? 0.9 : 0.55);
-        }
+        if (en.type === "suzunari") { en.silentDashTimer = Math.max(0, en.silentDashTimer - dt); spd = (en.alert > 0.2 && en.silentDashTimer <= 0.15) ? 1.9 : 0.45; }
+        else if (en.type === "haizuri") spd = en.alert > 0.2 ? 1.38 : 0.6;
+        else if (en.type === "ikitsugi") spd = hidden ? 0.32 : (en.alert > 0.2 ? 1.48 : 0.7);
+        else if (en.type === "tsuzumi") spd = en.alert > 0.2 ? 1.15 : 0.75;
+        else if (en.type === "warabeuta") spd = lookingAtWarabe ? 2.15 : (en.alert > 0.2 ? 0.9 : 0.55);
         spd *= diff.enemySpd * (volPanic ? 1.55 : 1.0);
 
         const tx = en.alert > 0.15 ? en.targetX : en.homeX + Math.sin(performance.now() * 0.0007 + en.homeY) * 1.5;
         const ty = en.alert > 0.15 ? en.targetY : en.homeY + Math.cos(performance.now() * 0.0006 + en.homeX) * 1.5;
-        const tdx = tx - en.x, tdy = ty - en.y;
-        const td = Math.hypot(tdx, tdy);
+        const tdx = tx - en.x, tdy = ty - en.y, td = Math.hypot(tdx, tdy);
         if (td > 0.1) {
           const sx = (tdx / td) * spd * dt, sy = (tdy / td) * spd * dt;
           if (!isWall(en.x + sx, en.y)) en.x += sx;
@@ -834,9 +839,6 @@
     }
   }
 
-  // =========================================================
-  // 描画
-  // =========================================================
   function render() {
     const w = canvas.width, h = canvas.height;
     const isUra = State.posture === "upsidedown";
@@ -861,8 +863,7 @@
         if (State.map[y][x] !== "1") continue;
         if (diff.noWall && !State.admin.radar && State.flashAlpha <= 0.05) continue;
 
-        const rx = (x - State.player.x) * tile;
-        const ry = (y - State.player.y) * tile;
+        const rx = (x - State.player.x) * tile, ry = (y - State.player.y) * tile;
         const dist = Math.hypot(x + 0.5 - State.player.x, y + 0.5 - State.player.y);
 
         let echoVis = 0;
@@ -961,9 +962,6 @@
   }
   requestAnimationFrame(loop);
 
-  // =========================================================
-  // クリア＆ゲームオーバー
-  // =========================================================
   function triggerGameOver(enemyType) {
     State.running = false;
     clearAllPointers();
@@ -1000,9 +998,6 @@
     document.getElementById("resultOverlay").style.display = "flex";
   }
 
-  // =========================================================
-  // タイトル・モーダルUI
-  // =========================================================
   function refreshTitleTicketUI() {
     const freeAvail = Save.freePlayDate !== todayStr();
     const toNext = STEPS_PER_TICKET - (State.native.totalSteps % STEPS_PER_TICKET);
@@ -1060,7 +1055,7 @@
   }
 
   function syncSettingsUI() {
-    [["setLightBtn", "lightSensor"], ["setMicBtn", "micSensor"], ["setVolBtn", "volumeHorror"]].forEach(([id, key]) => {
+    [["setLightBtn", "lightSensor"], ["setMicBtn", "micSensor"], ["setVolBtn", "volumeHorror"], ["setAutoUpdBtn", "autoCheckUpdate"]].forEach(([id, key]) => {
       const b = document.getElementById(id);
       b.textContent = Save.settings[key] ? "ON" : "OFF";
       b.classList.toggle("on", Save.settings[key]);
@@ -1128,7 +1123,7 @@
     btn.addEventListener("click", () => btn.closest(".modal-backdrop").style.display = "none");
   });
 
-  [["setLightBtn", "lightSensor"], ["setMicBtn", "micSensor"], ["setVolBtn", "volumeHorror"]].forEach(([id, key]) => {
+  [["setLightBtn", "lightSensor"], ["setMicBtn", "micSensor"], ["setVolBtn", "volumeHorror"], ["setAutoUpdBtn", "autoCheckUpdate"]].forEach(([id, key]) => {
     document.getElementById(id).addEventListener("click", () => {
       Save.settings[key] = !Save.settings[key];
       persistSave();
@@ -1137,13 +1132,27 @@
     });
   });
 
+  // アップデート操作（設定画面 & 自動ポップアップ共通）
   document.getElementById("updCheckBtn").addEventListener("click", () => {
     document.getElementById("updStatus").textContent = "GitHub Releasesを確認しています…";
-    Bridge.checkUpdate();
+    Bridge.checkUpdate(false);
   });
   document.getElementById("updDownloadBtn").addEventListener("click", (e) => {
-    const url = e.target.dataset.url;
-    if (url) Bridge.downloadApk(url);
+    if (e.target.dataset.url) Bridge.downloadApk(e.target.dataset.url);
+  });
+  document.getElementById("updBrowserBtn").addEventListener("click", (e) => {
+    Bridge.openBrowser(e.target.dataset.url || `https://github.com/${REPO_SLUG}/releases`);
+  });
+
+  document.getElementById("popNowBtn").addEventListener("click", (e) => {
+    if (e.target.dataset.url) Bridge.downloadApk(e.target.dataset.url);
+  });
+  document.getElementById("popBrowserBtn").addEventListener("click", (e) => {
+    Bridge.openBrowser(e.target.dataset.url || `https://github.com/${REPO_SLUG}/releases`);
+  });
+  document.getElementById("popLaterBtn").addEventListener("click", () => {
+    if (State.latestRelease) State.dismissedUpdateTag = State.latestRelease.latestTag || "";
+    document.getElementById("updatePopupModal").style.display = "none";
   });
 
   // =========================================================
@@ -1331,4 +1340,9 @@
 
   refreshTitleTicketUI();
   syncSettingsUI();
+
+  // 起動1.2秒後に自動で最新リリースを確認（静かにバックグラウンド実行）
+  if (Save.settings.autoCheckUpdate) {
+    setTimeout(() => Bridge.checkUpdate(true), 1200);
+  }
 })();

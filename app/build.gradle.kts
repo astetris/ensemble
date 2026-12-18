@@ -11,13 +11,26 @@ android {
         applicationId = "com.astetris.ensemble"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1.0"
+        versionCode = 4
+        versionName = "2.2.0"
+    }
+
+    signingConfigs {
+        create("ansanko") {
+            storeFile = file("ansanko.keystore")
+            storePassword = "ansanko_password"
+            keyAlias = "ansanko_key"
+            keyPassword = "ansanko_password"
+        }
     }
 
     buildTypes {
-        release {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("ansanko")
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("ansanko")
         }
     }
     compileOptions {

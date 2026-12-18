@@ -78,8 +78,15 @@ html, body {
   width: 100%; max-width: 380px; margin-top: 8px;
 }
 .sub-btn {
+  position: relative;
   background: rgba(255,255,255,0.05); border: 1px solid #3e3a36; color: var(--ink);
   padding: 9px 6px; border-radius: 6px; font-family: inherit; font-size: 0.76rem;
+}
+.new-badge {
+  display: none; position: absolute; top: -6px; right: -4px;
+  background: #e02838; color: #fff; font-family: sans-serif; font-size: 0.62rem;
+  font-weight: bold; padding: 2px 6px; border-radius: 99px;
+  box-shadow: 0 0 8px rgba(224,40,56,0.7);
 }
 .dev-title-btn {
   display: none; width: 100%; max-width: 380px; margin-top: 8px;
@@ -138,7 +145,6 @@ html, body {
   transition: transform 0.06s, background 0.08s;
 }
 
-/* 伏せ & 音量ゼロ警告 & リザルト */
 #hideOverlay {
   position: fixed; inset: 0; z-index: 15; background: rgba(0,0,0,0.97);
   display: none; flex-direction: column; align-items: center; justify-content: center;
@@ -158,7 +164,7 @@ html, body {
 #resultTitle { font-size: 1.9rem; letter-spacing: 0.26em; margin-bottom: 12px; }
 #resultDesc { font-size: 0.86rem; color: #bbb; margin-bottom: 22px; line-height: 1.8; white-space: pre-line; }
 
-/* 汎用モーダル */
+/* 汎用モーダル & 更新ポップアップ */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,0.85);
   display: none; align-items: center; justify-content: center; padding: 14px;
@@ -174,7 +180,11 @@ html, body {
 .modal-head h3 { margin: 0; font-size: 0.95rem; color: var(--gold); letter-spacing: 0.12em; }
 .modal-body { padding: 12px 14px; overflow-y: auto; touch-action: pan-y; font-size: 0.8rem; line-height: 1.6; }
 
-/* お守り・御朱印 */
+.upd-notes {
+  background: #0a0c12; border: 1px solid #27303d; border-radius: 6px;
+  padding: 9px 10px; margin: 8px 0 10px; font-family: sans-serif;
+  font-size: 0.76rem; color: #d8e2ee; white-space: pre-wrap; max-height: 150px; overflow-y: auto;
+}
 .card-item {
   border: 1px solid #35302c; border-radius: 6px; padding: 9px 10px; margin-bottom: 8px;
   background: rgba(255,255,255,0.025); display: flex; justify-content: space-between;
@@ -246,9 +256,9 @@ html, body {
 .adm-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .adm-btn {
   background: #1c2430; border: 1px solid #445368; color: #e8eef7;
-  padding: 6px 10px; border-radius: 4px; font-size: 0.74rem;
+  padding: 7px 11px; border-radius: 4px; font-size: 0.75rem;
 }
-.adm-btn.on { background: #1a5c42; border-color: var(--dev); color: #c7ffe7; }
+.adm-btn.on { background: #1a5c42; border-color: var(--dev); color: #c7ffe7; font-weight: bold; }
 .adm-btn.danger { background: #4f1820; border-color: #d63c4d; }
 .adm-log {
   background: #06080b; border: 1px solid #1f2730; padding: 8px; border-radius: 4px;
@@ -256,16 +266,11 @@ html, body {
 }
 input[type="range"] { accent-color: var(--dev); }
 
-/* =========================================================
-   横画面（ランドスケープ）最適化レイアウト
-   ========================================================= */
 @media (orientation: landscape) {
   #titleScreen { padding: 12px 24px 28px; }
   .title-logo { font-size: 2.1rem; }
   .title-sub { font-size: 0.78rem; margin: 2px 0 8px; }
-  .ticket-bar, .section-label, .chip-grid, .primary-btn, .sub-nav, .dev-title-btn {
-    max-width: 680px;
-  }
+  .ticket-bar, .section-label, .chip-grid, .primary-btn, .sub-nav, .dev-title-btn { max-width: 680px; }
   .chip-grid { grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .chip-btn { padding: 6px 4px; font-size: 0.73rem; }
   .primary-btn { padding: 10px 18px; font-size: 0.96rem; }

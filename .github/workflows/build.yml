@@ -33,7 +33,7 @@ jobs:
           echo "version=$VER" >> $GITHUB_OUTPUT
           echo "tag=v$VER" >> $GITHUB_OUTPUT
 
-      - name: Build Debug APK
+      - name: Build Signed APK
         run: gradle assembleDebug --no-daemon
 
       - name: Prepare APK file
@@ -51,8 +51,6 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "暗参古 -ｱﾝｻﾝﾌﾞﾙ- ${{ steps.ver.outputs.tag }}"
-          body: |
-            マルチタッチ（同時複数操作）＆横画面対応アップデートです。
-            アプリ内の「設定・更新 → アップデート確認」からも直接更新できます。
+          body_path: RELEASE_NOTES.txt
           files: ansanko-ensemble-v${{ steps.ver.outputs.version }}.apk
           make_latest: true
