@@ -470,7 +470,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun openConnectionFollowRedirects(urlStr: String): HttpURLConnection {
+    private fun openConnectionFollowRedirects(urlStr: String, acceptHeader: String? = null): HttpURLConnection {
         var currentUrl = urlStr
         var redirects = 0
         while (redirects < 6) {
@@ -479,12 +479,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 connectTimeout = 15000
                 readTimeout = 30000
                 setRequestProperty("User-Agent", "AnsankoEnsemble-Android/${appVersionName()}")
+                if (!acceptHeader.isNullOrBlank()) {
+                    setRequestProperty("Accept", acceptHeader)
+                }
             }
             val code = conn.responseCode
             if (code in 301..308) {
                 val loc = conn.getHeaderField("Location") ?: return conn
                 conn.disconnect()
-                currentUrl = loc
+                currentUrl = URL(URL(currentUrl), loc).toString()
                 redirects++
             } else return conn
         }
@@ -589,8 +592,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun checkUpdate(repoSlug: String, silent: Boolean) {
             Thread {
                 try {
-                    val conn = openConnectionFollowRedirects("https://api.github.com/repos/$repoSlug/releases/latest")
-                    conn.setRequestProperty("Accept", "application/vnd.github+json")
+                    val conn = openConnectionFollowRedirects("https://api.github.com/repos/$repoSlug/releases/latest", "application/vnd.github+json")
                     val code = conn.responseCode
                     if (code != 200) {
                         emitUpdateEvent(JSONObject().apply { put("type", "check_error"); put("silent", silent); put("message", "リリース取得失敗 (HTTP $code)") })

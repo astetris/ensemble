@@ -1,6 +1,6 @@
 (() => {
   const REPO_SLUG = "astetris/ensemble";
-  const FALLBACK_VERSION = "2.3.0";
+  const FALLBACK_VERSION = "2.3.1";
   const SAVE_KEY = "ansanko_ensemble_save_v2";
   const STEPS_PER_TICKET = 300;
   const MAX_TICKETS = 10;
