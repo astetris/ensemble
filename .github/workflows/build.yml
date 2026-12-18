@@ -1,0 +1,58 @@
+name: Build and Release Ansanko Ensemble APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Read app version
+        id: ver
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "version=$VER" >> $GITHUB_OUTPUT
+          echo "tag=v$VER" >> $GITHUB_OUTPUT
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare APK file
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "ansanko-ensemble-v${{ steps.ver.outputs.version }}.apk"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ansanko-ensemble-v${{ steps.ver.outputs.version }}
+          path: ansanko-ensemble-v${{ steps.ver.outputs.version }}.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "暗参古 -ｱﾝｻﾝﾌﾞﾙ- ${{ steps.ver.outputs.tag }}"
+          body: |
+            自動ビルドされた最新APKです。
+            アプリ内の「設定 → アップデート確認」からも直接ダウンロード＆更新できます。
+          files: ansanko-ensemble-v${{ steps.ver.outputs.version }}.apk
+          make_latest: true

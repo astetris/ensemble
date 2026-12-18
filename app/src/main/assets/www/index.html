@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>暗参古 -ｱﾝｻﾝﾌﾞﾙ-</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<!-- タイトル画面 -->
+<div id="titleScreen">
+  <h1 id="titleLogo" class="title-logo">暗参古</h1>
+  <div class="title-sub">- ｱﾝｻﾝﾌﾞﾙ -</div>
+  <div id="ushimitsuBadge" class="ushimitsu-badge">丑三つ時異変 発生中（特別御朱印）</div>
+
+  <div id="ticketInfo" class="ticket-bar">読み込み中...</div>
+
+  <div class="section-label">難易度選択</div>
+  <div class="chip-grid">
+    <button class="chip-btn diff-btn" data-diff="easy">初参 (Easy)<small>札消費なし・ガイド有</small></button>
+    <button class="chip-btn diff-btn active" data-diff="normal">本参 (Normal)<small>札1枚・標準の闇</small></button>
+    <button class="chip-btn diff-btn" data-diff="hard">禁忌 (Hard)<small>札2枚・怪異強化</small></button>
+    <button class="chip-btn diff-btn" data-diff="mumyo">無明 (VeryHard)<small>札2枚・完全暗闇</small></button>
+  </div>
+
+  <div class="section-label">参道選択</div>
+  <div class="chip-grid">
+    <button class="chip-btn mode-btn active" data-mode="stage0">第一参道：霧の鳥居<small>鈴鳴・這い摺り</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage1">第二参道：裏の回廊<small>息継ぎ・鼓打ち</small></button>
+    <button class="chip-btn mode-btn" data-mode="stage2">第三参道：合奏堂<small>全6種怪異の合奏</small></button>
+    <button class="chip-btn mode-btn" data-mode="endless">無限参道 (自動生成)<small>毎回変わる深層迷路</small></button>
+  </div>
+
+  <button id="startBtn" class="primary-btn">参拝を開始する</button>
+
+  <div class="sub-nav">
+    <button id="openCharmsBtn" class="sub-btn">お守り</button>
+    <button id="openStampsBtn" class="sub-btn">御朱印帳</button>
+    <button id="openSettingsBtn" class="sub-btn">設定・更新</button>
+  </div>
+
+  <button id="openAdminTitleBtn" class="dev-title-btn">[DEV] 管理者ページを開く</button>
+  <div id="versionTag" class="version-tag">v2.0.0</div>
+</div>
+
+<!-- プレイ中HUD -->
+<div id="hud">
+  <div class="hud-top">
+    <div class="stat-box" id="statBox">
+      <div>御歩: <span id="hudSteps">120</span></div>
+      <div>御光: <span id="hudLight" class="stat-gold">100%</span></div>
+      <div>封印: <span id="hudSeals">0/3</span></div>
+      <div id="hudPosture" style="color:#9e978e;">姿勢:通常</div>
+    </div>
+    <div class="hud-right-btns">
+      <button id="devOpenBtn" class="mini-btn dev-btn">[DEV] 管理</button>
+      <button id="radarQuickBtn" class="mini-btn dev-btn">レーダー:OFF</button>
+      <button id="backTitleBtn" class="mini-btn">帰還</button>
+    </div>
+  </div>
+
+  <div id="statusBanner"></div>
+
+  <div class="hud-bottom">
+    <div class="turn-controls">
+      <button id="turnLeftBtn" class="turn-btn">↺</button>
+      <button id="turnRightBtn" class="turn-btn">↻</button>
+    </div>
+    <div class="action-controls">
+      <button id="sealBtn" class="act-btn seal-btn">鈴を鎮める</button>
+      <button id="lightBtn" class="act-btn light-btn">御光 (閃光)</button>
+      <button id="clapBtn" class="act-btn">柏手 (反響)</button>
+    </div>
+  </div>
+</div>
+
+<!-- 伏せ暗転 -->
+<div id="hideOverlay">
+  <div>息 を 潜 め て い る …</div>
+  <div style="font-size:0.72rem; margin-top:14px; color:#3c3835;">声を出すと見つかる／画面を上げると探索に戻る</div>
+</div>
+
+<!-- 音量ゼロ警告ホラー演出 -->
+<div id="volumeHorror">「音が聞こえないなら……<br>もっと耳元で囁いてやろう……」</div>
+
+<!-- リザルト -->
+<div id="resultOverlay">
+  <div id="resultTitle">参拝完了</div>
+  <div id="resultDesc"></div>
+  <button id="retryBtn" class="primary-btn">タイトルへ戻る</button>
+</div>
+
+<!-- お守りモーダル -->
+<div id="charmsModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-head"><h3>お守り（最大2つ装備）</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div id="charmList" class="modal-body"></div>
+  </div>
+</div>
+
+<!-- 御朱印帳モーダル -->
+<div id="stampsModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-head"><h3>御朱印帳</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div class="modal-body"><div id="stampGrid" class="stamp-grid"></div></div>
+  </div>
+</div>
+
+<!-- 設定＆アプリ内アップデートモーダル -->
+<div id="settingsModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-head"><h3>設定 ＆ アプリ更新</h3><button class="mini-btn close-modal">閉じる</button></div>
+    <div class="modal-body">
+      <div class="setting-row">
+        <div><strong>照度センサー連動</strong><br><small style="color:#888">暗所で御光チャージUP／明所で察知上昇</small></div>
+        <button id="setLightBtn" class="toggle-btn">ON</button>
+      </div>
+      <div class="setting-row">
+        <div><strong>マイク連動（息潜め＆リアル柏手）</strong><br><small style="color:#888">伏せ中の物音バレ／手拍子で柏手</small></div>
+        <button id="setMicBtn" class="toggle-btn">ON</button>
+      </div>
+      <div class="setting-row">
+        <div><strong>音量ゼロ ホラー演出</strong><br><small style="color:#888">無音プレイ時に怪異が急接近する</small></div>
+        <button id="setVolBtn" class="toggle-btn">ON</button>
+      </div>
+
+      <div class="update-box">
+        <div style="font-weight:bold; color:#8ad8ff; margin-bottom:6px;">アプリ内アップデート (GitHub Releases)</div>
+        <div id="updStatus" style="font-size:0.75rem; color:#ccc; margin-bottom:8px;">ボタンを押して最新APKを確認します。</div>
+        <div id="updProgWrap" class="progress-track"><div id="updProgFill" class="progress-fill"></div></div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="updCheckBtn" class="adm-btn">アップデート確認</button>
+          <button id="updDownloadBtn" class="adm-btn on" style="display:none;">APKをダウンロードして更新</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 管理者パスコード -->
+<div id="passModal" class="modal-backdrop">
+  <div class="modal-box" style="max-width:300px; text-align:center; padding:18px; font-family:sans-serif;">
+    <h3 style="margin:0 0 8px; color:#8affd0;">管理者ページ認証</h3>
+    <div style="font-size:0.74rem; color:#999; margin-bottom:10px;">パスコード入力（初期: 0444）</div>
+    <input id="passInput" type="password" inputmode="numeric" maxlength="6" placeholder="****"
+      style="width:100%;padding:10px;font-size:1.2rem;text-align:center;letter-spacing:0.4em;background:#08090d;color:#fff;border:1px solid #444;border-radius:4px;margin-bottom:12px;" />
+    <div style="display:flex; gap:8px;">
+      <button id="passCancel" class="adm-btn" style="flex:1;">閉じる</button>
+      <button id="passOk" class="adm-btn on" style="flex:1;">認証</button>
+    </div>
+  </div>
+</div>
+
+<!-- 専用 管理者ページ -->
+<div id="adminPage">
+  <div class="admin-top">
+    <h2>暗参古 - 専用管理者ページ</h2>
+    <button id="adminCloseBtn" class="adm-btn">閉じる</button>
+  </div>
+  <div class="admin-tabs">
+    <button class="adm-tab active" data-pane="paneMain">進行・チート</button>
+    <button class="adm-tab" data-pane="paneSensor">センサー偽装</button>
+    <button class="adm-tab" data-pane="paneAudio">怪異・音・振動</button>
+    <button class="adm-tab" data-pane="paneSys">ログ・管理</button>
+  </div>
+  <div class="admin-content">
+    <!-- タブ1 -->
+    <div id="paneMain" class="adm-pane active">
+      <div class="adm-card">
+        <h4>プレイ制御</h4>
+        <div class="adm-row">
+          <button id="admRadarToggle" class="adm-btn">神視点レーダー: OFF</button>
+          <button id="admGodToggle" class="adm-btn">ステルス無敵: OFF</button>
+          <button id="admFreeTicketToggle" class="adm-btn">参拝札消費なし: OFF</button>
+          <button id="admUnlockSeals" class="adm-btn">全封印を即解除</button>
+        </div>
+      </div>
+      <div class="adm-card">
+        <h4>歩数・参拝札・コレクション操作</h4>
+        <div class="adm-row">
+          <button id="admAddTicket5" class="adm-btn">参拝札 +5枚</button>
+          <button id="admAddRealStep300" class="adm-btn">実歩数 +300歩</button>
+          <button id="admUnlockAllItems" class="adm-btn">全お守り＆御朱印解放</button>
+        </div>
+      </div>
+      <div class="adm-card">
+        <h4>参道へ即ジャンプ</h4>
+        <div class="adm-row">
+          <button class="adm-btn adm-jump" data-m="stage0">第一参道</button>
+          <button class="adm-btn adm-jump" data-m="stage1">第二参道</button>
+          <button class="adm-btn adm-jump" data-m="stage2">第三参道</button>
+          <button class="adm-btn adm-jump" data-m="endless" data-f="1">無限1層</button>
+          <button class="adm-btn adm-jump" data-m="endless" data-f="5">無限5層</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- タブ2 -->
+    <div id="paneSensor" class="adm-pane">
+      <div class="adm-card">
+        <h4>環境・時刻・姿勢スプーフィング</h4>
+        <div class="adm-row">
+          <button id="admSpoofToggle" class="adm-btn">スプーフィング: OFF</button>
+          <button id="admUshimitsuToggle" class="adm-btn">丑三つ時強制: OFF</button>
+        </div>
+        <div class="adm-row">
+          <span>姿勢:</span>
+          <button class="adm-btn adm-posture" data-p="normal">通常</button>
+          <button class="adm-btn adm-posture" data-p="facedown">伏せ(隠れ)</button>
+          <button class="adm-btn adm-posture" data-p="upsidedown">逆さま(裏)</button>
+        </div>
+      </div>
+      <div class="adm-card">
+        <h4>数値スライダー＆リソース</h4>
+        <div class="adm-row">
+          <button id="admStepPlus100" class="adm-btn">御歩+100</button>
+          <button id="admStepZero" class="adm-btn danger">御歩0</button>
+          <button id="admLightMax" class="adm-btn">御光100%</button>
+          <button id="admLightZero" class="adm-btn danger">御光0%</button>
+        </div>
+        <div class="adm-row">
+          <span>電池: <strong id="admBatVal">80%</strong></span>
+          <input id="admBatSlider" type="range" min="1" max="100" value="80" style="width:110px;">
+          <button id="admChargingToggle" class="adm-btn">充電中: OFF</button>
+        </div>
+        <div class="adm-row">
+          <span>照度: <strong id="admLuxVal">20 lux</strong></span>
+          <input id="admLuxSlider" type="range" min="0" max="400" value="20" style="width:140px;">
+        </div>
+        <div class="adm-row">
+          <span>マイク音量: <strong id="admMicVal">0%</strong></span>
+          <input id="admMicSlider" type="range" min="0" max="100" value="0" style="width:130px;">
+        </div>
+        <div class="adm-row">
+          <span>メディア音量: <strong id="admVolVal">70%</strong></span>
+          <input id="admVolSlider" type="range" min="0" max="100" value="70" style="width:130px;">
+        </div>
+      </div>
+    </div>
+
+    <!-- タブ3 -->
+    <div id="paneAudio" class="adm-pane">
+      <div class="adm-card">
+        <h4>怪異スポーン（全6種）</h4>
+        <div class="adm-row">
+          <button class="adm-btn adm-spawn" data-t="suzunari">鈴鳴</button>
+          <button class="adm-btn adm-spawn" data-t="haizuri">這い摺り</button>
+          <button class="adm-btn adm-spawn" data-t="ikitsugi">息継ぎ</button>
+          <button class="adm-btn adm-spawn" data-t="tsuzumi">鼓打ち</button>
+          <button class="adm-btn adm-spawn" data-t="warabeuta">童唄</button>
+          <button class="adm-btn adm-spawn" data-t="kagami">鏡写し</button>
+          <button id="admClearEnemies" class="adm-btn danger">全消去</button>
+        </div>
+      </div>
+      <div class="adm-card">
+        <h4>360° HRTF 立体音響テスト</h4>
+        <div class="adm-row">
+          <span>方位角: <strong id="admAngleVal">0°</strong></span>
+          <input id="admAngleSlider" type="range" min="0" max="360" value="0" style="width:150px;">
+        </div>
+        <div class="adm-row">
+          <button class="adm-btn adm-snd" data-s="suzunari">鈴鳴</button>
+          <button class="adm-btn adm-snd" data-s="haizuri">這い摺り</button>
+          <button class="adm-btn adm-snd" data-s="ikitsugi">息継ぎ</button>
+          <button class="adm-btn adm-snd" data-s="tsuzumi">鼓打ち</button>
+          <button class="adm-btn adm-snd" data-s="warabeuta">童唄</button>
+          <button class="adm-btn adm-snd" data-s="kagami">鏡写し</button>
+          <button class="adm-btn adm-snd" data-s="clap">柏手</button>
+        </div>
+      </div>
+      <div class="adm-card">
+        <h4>振動波形テスト</h4>
+        <div class="adm-row">
+          <button class="adm-btn adm-vib" data-v="heart_low">心拍(弱)</button>
+          <button class="adm-btn adm-vib" data-v="heart_high">心拍(強)</button>
+          <button class="adm-btn adm-vib" data-v="trap">罠ジジッ</button>
+          <button class="adm-btn adm-vib" data-v="bell">封印鐘</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- タブ4 -->
+    <div id="paneSys" class="adm-pane">
+      <div class="adm-card">
+        <h4>リアルタイム・センサー生値ログ</h4>
+        <div id="admLog" class="adm-log">待機中...</div>
+      </div>
+      <div class="adm-card">
+        <h4>システム操作</h4>
+        <div class="adm-row">
+          <button id="admCheckUpd" class="adm-btn">アップデート画面を開く</button>
+          <button id="admResetSave" class="adm-btn danger">セーブデータ初期化</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="audio.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
